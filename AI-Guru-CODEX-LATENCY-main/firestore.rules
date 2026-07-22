@@ -1,0 +1,26 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+
+    match /study_materials/{id} {
+      allow read: if isAdmin() || isOwner(resource.data.studentId);
+      allow create: if isOwner(request.resource.data.studentId);
+      allow update, delete: if isAdmin() || (isOwner(resource.data.studentId) && request.resource.data.studentId == resource.data.studentId);
+    }
+    match /students/{uid} {
+      allow read, update: if isAdmin() || isOwner(uid);
+      allow create: if isOwner(uid);
+      allow delete: if isAdmin();
+    }
+    match /materials/{id} {
+      allow read: if signedIn() && resource.data.published == true;
+      allow write: if isAdmin();
+    }
+    match /{document=**} {
+      allow read, write: if isAdmin();
+    }
+  }
+}
