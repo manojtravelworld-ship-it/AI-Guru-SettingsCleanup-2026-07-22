@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
+import { upstashConfigured } from "../upstash-store";
 
 export type Chunk = { id:string; documentId:string; documentName:string; page:number; text:string; terms:Record<string,number>; math?:any };
 export type DocumentRecord = { id:string; name:string; createdAt:string; pages:number; chunks:number; subject?:string; grade?:string; syllabus?:string; sourceLanguage?:string; learningLanguage?:string; mathDiagnostics?:any };
@@ -9,8 +10,45 @@ const DATA_DIR = process.env.RAG_DATA_DIR || path.join(process.cwd(), "data");
 const DB_FILE = path.join(DATA_DIR, "rag-store.json");
 const STOP = new Set("the a an and or of to in is are was were for with on at from by as it this that these those be been being you your we they their can will would should could about into than then also very".split(" "));
 
-async function load(): Promise<Store> { try { return JSON.parse(await fs.readFile(DB_FILE,"utf8")); } catch { return {documents:[],chunks:[]}; } }
-async function save(store:Store){ await fs.mkdir(DATA_DIR,{recursive:true}); await fs.writeFile(DB_FILE,JSON.stringify(store,null,2)); }
+// This is a SEPARATE local-file store from lib/firestore-collection.ts's
+// students/parents/materials/etc. — it was hitting the exact same
+// Vercel read-only-filesystem problem (see upstash-store.ts for the
+// full explanation) for anything that touches textbook ingestion/RAG:
+// uploading a textbook page, asking a question grounded in one,
+// Material Studio generation, and the live doubt session's textbook
+// grounding all go through this file. Kept as ONE JSON blob under a
+// single Redis key (mirroring the original one-file-on-disk shape
+// exactly, so every function below is otherwise unchanged) rather than
+// splitting into per-document keys — simplest correct fix for a
+// school's-worth of textbooks; worth revisiting only if the document
+// catalog grows large enough that a multi-MB single value becomes slow.
+const REDIS_KEY = "rag:store";
+let redisClient: import("@upstash/redis").Redis | null = null;
+async function getRedis() {
+  if (redisClient) return redisClient;
+  const { Redis } = await import("@upstash/redis");
+  const url   = process.env.UPSTASH_REDIS_REST_URL   || process.env.KV_REST_API_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+  redisClient = new Redis({ url: url!, token: token! });
+  return redisClient;
+}
+
+async function load(): Promise<Store> {
+  if (upstashConfigured()) {
+    const redis = await getRedis();
+    const store = await redis.get<Store>(REDIS_KEY);
+    return store || { documents: [], chunks: [] };
+  }
+  try { return JSON.parse(await fs.readFile(DB_FILE,"utf8")); } catch { return {documents:[],chunks:[]}; }
+}
+async function save(store: Store) {
+  if (upstashConfigured()) {
+    const redis = await getRedis();
+    await redis.set(REDIS_KEY, store);
+    return;
+  }
+  await fs.mkdir(DATA_DIR,{recursive:true}); await fs.writeFile(DB_FILE,JSON.stringify(store,null,2));
+}
 function tokens(s:string){ return (s.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]).filter(x=>x.length>1&&!STOP.has(x)); }
 function termMap(s:string){ const m:Record<string,number>={}; for(const t of tokens(s)) m[t]=(m[t]||0)+1; return m; }
 function chunkText(text:string, target=1100, overlap=180){ const clean=text.replace(/\s+/g," ").trim(); const out:string[]=[]; let i=0; while(i<clean.length){ let end=Math.min(clean.length,i+target); if(end<clean.length){ const stop=Math.max(clean.lastIndexOf(". ",end),clean.lastIndexOf(" ",end)); if(stop>i+500) end=stop+1; } out.push(clean.slice(i,end).trim()); if(end>=clean.length) break; i=Math.max(i+1,end-overlap); } return out.filter(Boolean); }

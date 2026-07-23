@@ -6,7 +6,7 @@ import { verifyPassword } from "@/lib/password";
 import { ROLE_HOME } from "@/lib/roles";
 import { rateLimit, rateLimitClear, clientIp } from "@/lib/rate-limit";
 
-// Always hit Firestore live — never statically prerendered at build time.
+// Always hit the database live — never statically prerendered at build time.
 export const dynamic = "force-dynamic";
 
 /**
@@ -19,8 +19,8 @@ export const dynamic = "force-dynamic";
  * the session cookie's role decides which portal (student vs admin)
  * every subsequent page renders, via middleware.ts.
  *
- * Student login checks the Firestore student record created at signup.
- * Parent login checks the Firestore parent record created at signup —
+ * Student login checks the student record created at signup.
+ * Parent login checks the parent record created at signup —
  * this mode didn't exist until now; /parent/* pages were unreachable
  * through any real authentication path before this.
  */

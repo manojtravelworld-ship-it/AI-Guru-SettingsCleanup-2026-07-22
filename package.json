@@ -15,6 +15,7 @@
     "@google/genai": "^2.10.0",
     "@nodelib/fs.stat": "^4.0.0",
     "@svg-maps/india": "^2.0.0",
+    "@upstash/redis": "^1.38.0",
     "@wllama/wllama": "^3.5.1",
     "chart.js": "^4.5.1",
     "googleapis": "^173.0.0",

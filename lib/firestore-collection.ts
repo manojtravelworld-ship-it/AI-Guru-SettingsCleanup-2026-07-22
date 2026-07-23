@@ -1,9 +1,17 @@
 import { jsonStore } from "./json-store";
 import { safeStorage } from "./safe-storage";
+import { upstashStore, upstashConfigured } from "./upstash-store";
 
 export const collectionHelpers = <T extends { id: string }>(collectionName: string) => {
   if (typeof window === "undefined") {
-    return jsonStore<T>(collectionName);
+    // On the server: Upstash Redis when configured (this is what makes
+    // signup/login/subscriptions/materials/... actually work once
+    // deployed to Vercel — see upstash-store.ts for why). Falls back to
+    // local JSON files (json-store.ts) when no Upstash env vars are set,
+    // which is exactly the case for a fresh clone running `next dev` on
+    // a laptop with no cloud setup at all — that path keeps working
+    // unchanged, same as before.
+    return upstashConfigured() ? upstashStore<T>(collectionName) : jsonStore<T>(collectionName);
   }
   
   return {

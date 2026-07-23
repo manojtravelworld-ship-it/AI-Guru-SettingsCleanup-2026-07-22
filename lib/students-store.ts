@@ -1,6 +1,10 @@
 /**
  * Students store — the server-side registry of every student who has
- * signed up. Backed by Firestore (see lib/firestore.ts for why).
+ * signed up. Backed by Upstash Redis in production (falls back to a
+ * local JSON file for zero-setup `next dev`) — see
+ * lib/firestore-collection.ts and lib/upstash-store.ts. Despite the
+ * "firestore-collection" filename (a leftover from an earlier plan that
+ * was never actually built), no Firestore integration exists here.
  *
  * WHY THIS EXISTS: student profiles previously lived only in each
  * browser's localStorage (lib/student-session.ts) — the admin had no way
