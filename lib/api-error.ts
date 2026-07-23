@@ -10,8 +10,8 @@ import { NextResponse } from "next/server";
  * show the helpful message when the error text contained "NOT_FOUND",
  * "Firestore", or "PERMISSION_DENIED" — anything else fell through to a
  * vague "Something went wrong. Please try again." A malformed
- * GOOGLE_CLOUD_KEY_JSON (a very easy real mistake — pasting a multi-line
- * service account file into a single-line env var field) throws a plain
+ * database configuration (a very easy real mistake — e.g. pasting a multi-line
+ * JSON into a single-line env var field) throws a plain
  * JSON.parse SyntaxError, which contains none of those keywords, so it
  * hit the unhelpful fallback — exactly what happened on a live deploy.
  *
@@ -42,17 +42,22 @@ export async function withApiErrorHandling(
       return NextResponse.json({ error: e.message || "Request not permitted." }, { status: e.status });
     }
 
-    // Full detail always goes to the server log (Netlify: Site →
-    // Functions → the specific function → logs) — this is the ONLY
-    // place the exact cause is visible; the client response is
-    // deliberately generic-but-actionable, never the raw error text.
-    console.error(`[${routeName}]`, e?.message || e);
+    // Full detail always goes to the server log (your deployment platform's
+    // logs) — this is the ONLY place the exact cause is visible; the client 
+    // response is deliberately generic-but-actionable, never the raw error text.
+    const errorMessage = typeof e?.message === "string" ? e.message : (typeof e === "string" ? e : "An unexpected error occurred.");
+    console.error(`[${routeName}]`, errorMessage);
+    
+    let userFriendlyError = "The server hit a configuration problem — this isn't something you did wrong. " +
+          "(Admin: check your deployment platform's logs for this request for the exact cause.)";
+          
+    if (errorMessage.includes("Missing UPSTASH_REDIS_REST_URL") || errorMessage.includes("Missing UPSTASH_REDIS_REST_TOKEN")) {
+      userFriendlyError = "Database configuration error: Database environment variables are missing. Please set these variables.";
+    }
+
     return NextResponse.json(
       {
-        error: "The server hit a configuration problem — this isn't something you did wrong. " +
-          "(Admin: check Netlify's function logs for this request for the exact cause — common ones are " +
-          "GOOGLE_CLOUD_KEY_JSON being malformed/truncated, Firestore's database not created yet, or a wrong " +
-          "GOOGLE_CLOUD_PROJECT_ID. See .env.example.)",
+        error: userFriendlyError,
       },
       { status: 500 },
     );

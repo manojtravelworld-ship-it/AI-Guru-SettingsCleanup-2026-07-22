@@ -1,3 +1,5 @@
+import { safeStringify } from "@/lib/safe-storage";
+
 /**
  * Pure layout math behind RAG Classroom's draggable floating panels
  * (PDF+thumbnails, AI Notes, Whiteboard). Kept dependency-free and
@@ -5,7 +7,6 @@
  * positioning logic — clamping, default layout, persistence shape —
  * is independently testable without a browser.
  */
-
 export interface PanelRect { x: number; y: number; w: number; h: number; z: number }
 export type PanelLayout = Record<string, PanelRect>;
 
@@ -81,7 +82,7 @@ export function loadPanelLayout(): PanelLayout | null {
 
 export function savePanelLayout(layout: PanelLayout): void {
   if (typeof window === "undefined") return;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(layout)); } catch { /* storage full/unavailable — layout just won't persist this time */ }
+  try { localStorage.setItem(STORAGE_KEY, safeStringify(layout)); } catch { /* storage full/unavailable — layout just won't persist this time */ }
 }
 
 export function resetPanelLayout(): void {

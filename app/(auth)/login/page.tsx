@@ -1,12 +1,20 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 import { studentSession } from "@/lib/student-session";
+import { restoreStudentSession } from "@/lib/client/restore-student-session";
 import { DEV_BYPASS_LOGIN } from "@/lib/dev-mode";
 
 type Mode = "student" | "parent" | "admin";
+
+// Remembers the last email typed into this form (student mode only —
+// the common, mostly-passwordless path) so a student who does end up
+// back here for a genuine re-login isn't starting from a blank field.
+// Not sensitive on its own (no password/session data), just a
+// convenience.
+const REMEMBERED_EMAIL_KEY = "gg_remembered_student_email";
 
 export default function LoginPage() {
   const router  = useRouter();
@@ -18,6 +26,34 @@ export default function LoginPage() {
   const [loading,  setLoading]  = useState(false);
   const [bypassLoading, setBypassLoading] = useState<string | null>(null);
   const [entryKey, setEntryKey] = useState("");
+  // While this is true the form is hidden — avoids a flash of the login
+  // form for a student who's about to be bounced straight past it.
+  const [checkingExistingSession, setCheckingExistingSession] = useState(true);
+
+  // A student landing on /login while already validly signed in
+  // (localStorage profile, OR the long-lived server cookie even if
+  // localStorage was lost — see restoreStudentSession) shouldn't have
+  // to log in again at all. This is the other half of "always keep the
+  // student inside the app": if they somehow end up back on this page
+  // (a bookmark, a stale link, a background tab reload), send them
+  // straight back in instead of making them re-enter anything.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const nextParam = new URLSearchParams(window.location.search).get("next");
+      const profile = await restoreStudentSession();
+      if (cancelled) return;
+      if (profile) {
+        router.replace(nextParam || "/dashboard");
+        return;
+      }
+      const remembered = window.localStorage.getItem(REMEMBERED_EMAIL_KEY);
+      if (remembered) setEmail(remembered);
+      setCheckingExistingSession(false);
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function devBypass(role: "student" | "parent" | "admin" | "school") {
     setBypassLoading(role); setError("");
@@ -37,6 +73,7 @@ export default function LoginPage() {
           district: data.student.district, place: data.student.place,
           languageId: data.student.languageId,
         });
+        window.localStorage.setItem(REMEMBERED_EMAIL_KEY, data.student.email);
       }
       router.push(data.redirect);
     } catch {
@@ -80,6 +117,7 @@ export default function LoginPage() {
             place:      data.student.place,
             languageId: data.student.languageId,
           });
+          window.localStorage.setItem(REMEMBERED_EMAIL_KEY, data.student.email);
         }
 
         router.push(data.redirect || (mode === "admin" ? "/admin/dashboard" : mode === "parent" ? "/parent/dashboard" : "/dashboard"));
@@ -89,6 +127,14 @@ export default function LoginPage() {
         setLoading(false);
       }
     }
+  }
+
+  if (checkingExistingSession) {
+    return (
+      <div className="w-full max-w-[540px] bg-[#16281F] rounded-[32px] shadow-[0_24px_60px_rgba(0,0,0,0.45),0_4px_16px_rgba(0,0,0,0.3)] overflow-hidden border border-[#24402F] p-10 flex items-center justify-center">
+        <Loader2 size={24} className="animate-spin text-[#F2A93B]" />
+      </div>
+    );
   }
 
   return (

@@ -17,6 +17,7 @@
 import { useState } from "react";
 import { Loader2, Upload, AlertTriangle, Copy, Check } from "lucide-react";
 import { Card, PageHeader, Button } from "@/components/ui";
+import { safeStringify } from "@/lib/safe-storage";
 import type { ExtractedPatternDraft } from "@/lib/exam-patterns";
 
 const BOARDS = [
@@ -48,7 +49,7 @@ export default function ExamPatternExtractorPage() {
       if (!res.ok) throw new Error(data.error);
       setDraft(data.draft);
       setMismatches(data.mismatches || []);
-      setDraftJson(JSON.stringify(data.draft, null, 2));
+      setDraftJson(safeStringify(data.draft));
       if (!subject) setSubject(data.draft.subjectGuess || "");
     } catch (e: any) {
       setError(e.message || "Extraction failed.");

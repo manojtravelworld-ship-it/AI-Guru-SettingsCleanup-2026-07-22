@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { LogOut, Wifi, WifiOff, Download, Loader2, AlertTriangle } from "lucide-react";
 import { Card, PageHeader, Button } from "@/components/ui";
 import { studentSession, type StudentProfile } from "@/lib/student-session";
+import { restoreStudentSession } from "@/lib/client/restore-student-session";
 import { studentKey } from "@/lib/student-key";
 import { SUPPORTED_LANGUAGES } from "@/lib/languages";
 import { GeminiKeySetup } from "@/components/GeminiKeySetup";
@@ -51,13 +52,16 @@ export default function StudentProfilePage() {
   const [visionDlError,    setVisionDlError]    = useState("");
 
   useEffect(() => {
-    const p = studentSession.get();
-    if (!p) { router.push("/login"); return; }
-    setProfile(p);
-    setLanguage(p.teachingLanguage || p.languageId || "malayalam");
-    setSourceLanguage(p.sourceLanguage || "english");
-    setMaterialLanguage(p.materialLanguage || "english");
-    setTeachingStyle(p.teachingStyle || "target_with_english_terms");
+    let cancelled = false;
+    (async () => {
+      const p = await restoreStudentSession();
+      if (cancelled) return;
+      if (!p) { router.push("/login"); return; }
+      setProfile(p);
+      setLanguage(p.teachingLanguage || p.languageId || "malayalam");
+      setSourceLanguage(p.sourceLanguage || "english");
+      setMaterialLanguage(p.materialLanguage || "english");
+      setTeachingStyle(p.teachingStyle || "target_with_english_terms");
     setClassName(p.className || "VIII");
     setSyllabus(p.syllabus || "cbse");
     setQuizGating(p.quizGatingEnabled !== false);
@@ -72,6 +76,8 @@ export default function StudentProfilePage() {
       setOfflineStatus(offlineAI.getStatus());
       setVisionStatus(offlineAI.getVisionStatus());
     }
+    })();
+    return () => { cancelled = true; };
   }, [router]);
 
   function selectAIMode(mode: AIMode) {

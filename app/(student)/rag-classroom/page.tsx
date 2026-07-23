@@ -19,6 +19,8 @@ import { isDriveConfigured, requestStudentDriveAccess, uploadToStudentDrive } fr
 import { fetchGrounding } from "@/lib/client-material-generation";
 import { generateWithSelectedAI, compactTextbookContext } from "@/lib/client-ai-router";
 import { studentSession } from "@/lib/student-session";
+import { restoreStudentSession } from "@/lib/client/restore-student-session";
+import { safeStringify } from "@/lib/safe-storage";
 import { SUPPORTED_LANGUAGES } from "@/lib/languages";
 import { getSpeechLang, loadSpeechVoices, selectFemaleVoice, primeSpeechEngine, speakChunked, hasVoiceFor, minDisplayDurationMs, type ChunkedSpeechHandle } from "@/lib/web-speech";
 import { callGeminiTtsClient } from "@/lib/student-key";
@@ -101,9 +103,11 @@ export default function RagClassroom() {
   const [topic, setTopic] = useState("");
   const [lesson, setLesson] = useState<any>(null);
 
-  const sanitize = (obj: any): any => {
+  const sanitize = (obj: any, visited = new WeakSet()): any => {
     if (typeof obj !== 'object' || obj === null) return obj;
-    if (Array.isArray(obj)) return obj.map(sanitize);
+    if (visited.has(obj)) return "[Circular]";
+    visited.add(obj);
+    if (Array.isArray(obj)) return obj.map(o => sanitize(o, visited));
     const newObj: any = {};
     for (const key in obj) {
       const value = obj[key];
@@ -112,7 +116,7 @@ export default function RagClassroom() {
       // Omit DOM nodes
       if (value && typeof value === 'object' && value.nodeType && typeof value.nodeType === 'number') continue;
       // Recursively sanitize
-      newObj[key] = sanitize(value);
+      newObj[key] = sanitize(value, visited);
     }
     return newObj;
   };
@@ -235,7 +239,7 @@ export default function RagClassroom() {
 
   useEffect(() => {
     async function initSession() {
-      const p = studentSession.get();
+      const p = await restoreStudentSession();
       if (!p) {
         router.push("/login");
         return;
@@ -246,15 +250,6 @@ export default function RagClassroom() {
       setMaterialLanguage(p.materialLanguage || "english");
       setTeachingStyle(p.teachingStyle || "target_with_english_terms");
       setMounted(true);
-
-      // Real-session check, not just the local profile — see
-      // lib/client/verify-session.ts. Fire-and-forget rather than
-      // blocking the rest of initialization: a student with a
-      // genuinely offline device (cached materials, no network) should
-      // never be redirected away just because this check itself
-      // couldn't reach the server — hasValidSession() already treats a
-      // network failure as "assume valid" for exactly that reason.
-      hasValidSession().then(ok => { if (!ok) redirectToLogin(router, "/rag-classroom"); });
 
       const savedTheme = localStorage.getItem("ai-guru-theme") as "dark" | "light" | null;
       if (savedTheme) setTheme(savedTheme);
@@ -1142,7 +1137,7 @@ export default function RagClassroom() {
                   <div className="min-h-0 flex-1 overflow-y-auto p-4" onMouseUp={captureSelection}>
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <p className="font-mono text-[10px] uppercase text-chalkdim">{selectedMaterialLabel || "Revision notes"}</p>
-                      <button onClick={() => { if(!notes) return; const blob=new Blob([JSON.stringify(notes,null,2)],{type:"application/json"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=`${(activeDoc?.name||"notes").replace(/[^a-z0-9]+/gi,"-").toLowerCase()}-${selectedMaterialKey||"notes"}.json`; a.click(); URL.revokeObjectURL(url); }} disabled={!notes} className="text-[10px] text-chalkdim underline disabled:opacity-40">Download</button>
+                      <button onClick={() => { if(!notes) return; const blob=new Blob([safeStringify(notes)],{type:"application/json"}); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=`${(activeDoc?.name||"notes").replace(/[^a-z0-9]+/gi,"-").toLowerCase()}-${selectedMaterialKey||"notes"}.json`; a.click(); URL.revokeObjectURL(url); }} disabled={!notes} className="text-[10px] text-chalkdim underline disabled:opacity-40">Download</button>
                     </div>
                     {driveStatus.notes && <p className="mb-2 text-xs text-chalkdim">{driveStatus.notes}</p>}
                     {!notes && <p className="text-sm text-chalkdim">Create notes once in Material Studio; the saved notes will appear here.</p>}

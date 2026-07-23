@@ -39,6 +39,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Stage, Layer, Rect, Text, Circle } from "react-konva";
+import { safeStringify } from "@/lib/safe-storage";
 
 interface Props {
   /** The scene's board bullets, e.g. lesson.scenes[i].board. */
@@ -131,7 +132,7 @@ export default function WhiteboardCanvas({ lines, width = 340, height, charsPerS
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(safeLines), charsPerSecond]);
+  }, [safeStringify(safeLines), charsPerSecond]);
 
   // Where the "chalk tip" cursor should currently sit — end of the last
   // line that still has unrevealed characters, or hidden once done.

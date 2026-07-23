@@ -1,5 +1,4 @@
-import { nanoid } from "nanoid";
-import { firestore } from "@/lib/firestore";
+import { collectionHelpers } from "./firestore-collection";
 
 export type AdkJobStatus = "queued" | "processing" | "completed" | "failed" | "cancelled";
 export type AdkMaterialJob = {
@@ -20,22 +19,16 @@ export type AdkMaterialJob = {
   completedAt?: string;
 };
 
-const collection = () => firestore().collection("adkMaterialJobs");
+const jobs = collectionHelpers<AdkMaterialJob>("adkMaterialJobs");
+
 export const adkMaterialJobs = {
   async create(record: Omit<AdkMaterialJob, "id">): Promise<AdkMaterialJob> {
-    const full = { ...record, id: nanoid(16) } as AdkMaterialJob;
-    await collection().doc(full.id).set(full);
-    return full;
+    return await jobs.create(record);
   },
   async byId(id: string): Promise<AdkMaterialJob | null> {
-    const snap = await collection().doc(id).get();
-    return snap.exists ? (snap.data() as AdkMaterialJob) : null;
+    return await jobs.byId(id);
   },
   async update(id: string, patch: Partial<AdkMaterialJob>): Promise<AdkMaterialJob | null> {
-    const ref = collection().doc(id);
-    const snap = await ref.get();
-    if (!snap.exists) return null;
-    await ref.set(patch, { merge: true });
-    return (await ref.get()).data() as AdkMaterialJob;
+    return await jobs.update(id, patch);
   },
 };

@@ -29,7 +29,14 @@ self.addEventListener("fetch", event => {
   // Next.js chunks, fonts, icons and images: cache-first after first download.
   if (url.pathname.startsWith("/_next/static/") || /\.(?:js|css|woff2?|png|jpg|jpeg|webp|svg|mjs)$/.test(url.pathname)) {
     event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
-      if (response.ok) caches.open(RUNTIME_CACHE).then(cache => cache.put(request, response.clone()));
+      if (response.ok) {
+        try {
+          const responseToCache = response.clone();
+          caches.open(RUNTIME_CACHE).then(cache => cache.put(request, responseToCache));
+        } catch (e) {
+          console.error("Cache put failed:", e);
+        }
+      }
       return response;
     })));
     return;
@@ -37,7 +44,14 @@ self.addEventListener("fetch", event => {
 
   // Pages: network-first so updates arrive normally, then use the last cached shell offline.
   event.respondWith(fetch(request).then(response => {
-    if (response.ok) caches.open(RUNTIME_CACHE).then(cache => cache.put(request, response.clone()));
+    if (response.ok) {
+      try {
+        const responseToCache = response.clone();
+        caches.open(RUNTIME_CACHE).then(cache => cache.put(request, responseToCache));
+      } catch (e) {
+        console.error("Cache put failed:", e);
+      }
+    }
     return response;
   }).catch(async () => {
     return (await caches.match(request)) || (await caches.match("/offline-library")) || (await caches.match("/")) || Response.error();

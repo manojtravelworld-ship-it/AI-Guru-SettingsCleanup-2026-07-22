@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Card, PageHeader, EmptyState } from "@/components/ui";
 import { studentSession } from "@/lib/student-session";
+import { restoreStudentSession } from "@/lib/client/restore-student-session";
 
 interface ThreadMessage {
   id: string; from: "student" | "admin" | "bot"; text: string; sentAt: string;
@@ -55,11 +56,18 @@ export default function StudentMessagesPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef     = useRef<HTMLDivElement>(null);
 
-  const profile = studentSession.get();
+  const [profile, setProfile] = useState(() => studentSession.get());
 
   useEffect(() => {
-    if (!profile) { router.push("/login"); return; }
-    load();
+    let cancelled = false;
+    (async () => {
+      const p = profile || await restoreStudentSession();
+      if (cancelled) return;
+      if (!p) { router.push("/login"); return; }
+      if (!profile) setProfile(p);
+      load(p);
+    })();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -67,10 +75,10 @@ export default function StudentMessagesPage() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [selected?.messages.length, botTyping]);
 
-  async function load() {
-    if (!profile) return;
+  async function load(activeProfile = profile) {
+    if (!activeProfile) return;
     setLoading(true);
-    const res = await fetch(`/api/student/messages?email=${encodeURIComponent(profile.email)}`);
+    const res = await fetch(`/api/student/messages?email=${encodeURIComponent(activeProfile.email)}`);
     const data = await res.json();
     setThreads(data.threads || []);
     if (data.threads?.length > 0) setSelected(data.threads[0]);

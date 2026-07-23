@@ -1,3 +1,4 @@
+import { safeStringify } from "@/lib/safe-storage";
 /**
  * Student Gemini BYOK key pool.
  *
@@ -32,9 +33,9 @@ export function isValidGeminiKey(key: string): boolean {
 
 function todayLocal(): string {
   const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${day}`;
 }
 
@@ -65,7 +66,7 @@ function readPool(): KeyPool {
             changed = true;
           }
         }
-        if (changed) localStorage.setItem(POOL_STORAGE, JSON.stringify(parsed));
+        if (changed) localStorage.setItem(POOL_STORAGE, safeStringify(parsed));
         return parsed;
       }
     }
@@ -76,7 +77,7 @@ function readPool(): KeyPool {
   if (legacy && isValidGeminiKey(legacy)) {
     const item: GeminiKeyState = { id: makeId(legacy), key: legacy, addedAt: Date.now() };
     const pool: KeyPool = { version: 2, activeId: item.id, keys: [item] };
-    localStorage.setItem(POOL_STORAGE, JSON.stringify(pool));
+    localStorage.setItem(POOL_STORAGE, safeStringify(pool));
     return pool;
   }
   return emptyPool();
@@ -84,7 +85,7 @@ function readPool(): KeyPool {
 
 function writePool(pool: KeyPool) {
   if (typeof window === "undefined") return;
-  localStorage.setItem(POOL_STORAGE, JSON.stringify(pool));
+  localStorage.setItem(POOL_STORAGE, safeStringify(pool));
   const active = pool.keys.find(k => k.id === pool.activeId) || pool.keys[0];
   if (active) localStorage.setItem(LEGACY_KEY_STORAGE, active.key);
   else localStorage.removeItem(LEGACY_KEY_STORAGE);
@@ -102,6 +103,18 @@ function orderedUsable(preferredKey?: string): GeminiKeyState[] {
   const active = available.find(k => k.id === pool.activeId);
   const first = preferred || active;
   return first ? [first, ...available.filter(k => k.id !== first.id)] : available;
+}
+
+/**
+ * Exposes the same rotation order used internally by withKeyRotation, for
+ * callers that can't route through callGeminiClient/etc. (e.g. the Gemini
+ * Live API's WebSocket-based connect(), which has to pick a key BEFORE
+ * opening the socket rather than retrying inside a single fetch()). Every
+ * currently-usable key is returned, active/preferred key first, so the
+ * caller can walk the list and try the next one on failure.
+ */
+export function orderedUsableKeys(preferredKey?: string): GeminiKeyState[] {
+  return orderedUsable(preferredKey);
 }
 
 export const studentKey = {
@@ -256,9 +269,10 @@ async function parseError(res: Response, prefix = "Gemini error"): Promise<Gemin
 
 export function classifyFailure(err: unknown): "daily" | "temporary" | "invalid" | "other" {
   if (!(err instanceof GeminiHttpError)) return "other";
-  const msg = `${err.message} ${JSON.stringify(err.payload || {})}`.toLowerCase();
+  const msg = `${err.message} ${safeStringify(err.payload || {})}`.toLowerCase();
+  console.error("Gemini API failure:", { status: err.status, msg });
   if (err.status === 400 && /(api key not valid|api_key_invalid|invalid api key)/.test(msg)) return "invalid";
-  if (err.status === 401 || err.status === 403) return "invalid";
+  if (err.status === 401 || err.status === 403) return "other"; // Treat as transient/other to avoid permanent disablement
   if (err.status === 429) {
     if (/(per day|requests per day|daily|rpd|generate_requests_per_day|quota.*day|exceeded quota)/.test(msg)) return "daily";
     return "temporary";
@@ -278,7 +292,7 @@ export function markFailure(key: string, kind: ReturnType<typeof classifyFailure
   writePool(pool);
 }
 
-function markSuccess(key: string) {
+export function markSuccess(key: string) {
   const pool = readPool();
   const item = pool.keys.find(k => k.key === key);
   if (!item) return;
@@ -289,14 +303,50 @@ function markSuccess(key: string) {
   writePool(pool);
 }
 
+/**
+ * classifyFailure() (above) only understands REST-style GeminiHttpError
+ * objects with a numeric .status, because it's built from a fetch()
+ * Response. The Live API instead reports failures as WebSocket
+ * ErrorEvent/CloseEvent objects with just a free-text message/reason —
+ * there's no status code to branch on. This mirrors the same keyword
+ * matching classifyFailure uses so a quota/auth failure on a Live
+ * session benches that key for rotation exactly like a REST failure
+ * would, instead of silently doing nothing (the previous behaviour,
+ * which is why a quota error on the live camera/mic doubt session never
+ * moved on to the student's other 4 keys).
+ */
+export function classifyLiveFailure(message: string): "daily" | "temporary" | "invalid" | "other" {
+  const msg = (message || "").toLowerCase();
+  if (/(api key not valid|api_key_invalid|invalid api key|permission_denied|unauthorized)/.test(msg)) return "invalid";
+  if (/(quota|resource_exhausted|rate limit|429|exceeded)/.test(msg)) {
+    if (/(per day|requests per day|daily|rpd|generate_requests_per_day|quota.*day)/.test(msg)) return "daily";
+    return "temporary";
+  }
+  if (/(unavailable|internal|5\d\d)/.test(msg)) return "temporary";
+  return "other";
+}
+
 function noKeyMessage(): string {
   const all = readPool().keys;
   if (!all.length) return "No Gemini API key is saved. Add a key in Settings.";
   const today = todayLocal();
+  const detail = describePoolStatus(all);
   if (all.every(k => k.exhaustedOn === today || k.invalid)) {
-    return "All saved Gemini keys have reached today's limit or are invalid. Add another key, or try again tomorrow.";
+    return `All ${all.length} saved Gemini keys have reached today's limit or are invalid (${detail}). Add another key, or try again tomorrow.`;
   }
-  return "All saved Gemini keys are temporarily rate-limited. Try again shortly or add another key.";
+  return `All ${all.length} saved Gemini keys are temporarily rate-limited (${detail}). Try again shortly or add another key.`;
+}
+
+/**
+ * Turns the pool into a short, human-readable "which key did what" list —
+ * e.g. "AIza••1234 daily-limit, AIza••5678 cooldown" — so a failure
+ * message can actually name the keys it tried instead of just saying
+ * "quota exceeded" with no indication of which of the student's several
+ * saved keys that refers to.
+ */
+export function describePoolStatus(keys: GeminiKeyState[] = readPool().keys): string {
+  if (!keys.length) return "no keys saved";
+  return keys.map(k => `${studentKey.masked(k.key)} ${studentKey.status(k)}`).join(", ");
 }
 
 async function withKeyRotation<T>(preferredKey: string | undefined, operation: (key: string) => Promise<T>): Promise<T> {
@@ -323,7 +373,7 @@ async function withKeyRotation<T>(preferredKey: string | undefined, operation: (
   }
   const classified = classifyFailure(lastError);
   if (classified === "daily" || classified === "invalid") throw new Error(noKeyMessage());
-  if (classified === "temporary") throw new Error("All saved Gemini keys are temporarily rate-limited. Try again shortly or add another key.");
+  if (classified === "temporary") throw new Error(`All ${candidates.length} saved Gemini keys are temporarily rate-limited (${describePoolStatus()}). Try again shortly or add another key.`);
   throw lastError instanceof Error ? lastError : new Error("Gemini request failed.");
 }
 

@@ -43,7 +43,7 @@ import {
   type LiveServerMessage, type Session, type LiveTextbookExtract,
 } from "@/lib/gemini-live";
 import type { TextbookContext } from "@/lib/textbook-context";
-import { studentKey } from "@/lib/student-key";
+import { studentKey, orderedUsableKeys, markSuccess, markFailure, classifyLiveFailure, describePoolStatus } from "@/lib/student-key";
 import { offlineAI } from "@/lib/offline-ai";
 import { getSpeechLang } from "@/lib/web-speech";
 import { boardName, languageInstruction, gradeBandGuidance } from "@/lib/teacher-prompts-client";
@@ -285,9 +285,13 @@ export function DoubtCameraMic({ grade, boardId, languageId, teachingStyle = "ta
     // ── Not connected yet: start the whole session (mic always, camera if requested) ──
     if (!micOrCameraOn) {
       setIsActivating(true); setError(null);
+      const wantsCamera = type === "camera";
+      let stream: MediaStream;
+      // Permission errors and Gemini connection errors are different
+      // failure domains — kept in separate try/catches so a quota/key
+      // error is never mislabelled as a browser permission problem (or
+      // vice versa).
       try {
-        const wantsCamera = type === "camera";
-        let stream: MediaStream;
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: true,
@@ -296,11 +300,18 @@ export function DoubtCameraMic({ grade, boardId, languageId, teachingStyle = "ta
         } catch {
           stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: wantsCamera });
         }
-        streamRef.current = stream;
-        await startAiSession(stream);
-        if (wantsCamera) await startVideoCapture(stream); // reuse the same stream's video track when starting fresh with camera on
       } catch {
         setError("Allow camera/microphone access in your browser settings.");
+        setStatus("disconnected");
+        setIsActivating(false);
+        return;
+      }
+      streamRef.current = stream;
+      try {
+        await startAiSession(stream);
+        if (wantsCamera) await startVideoCapture(stream); // reuse the same stream's video track when starting fresh with camera on
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not start the doubt session. Please try again.");
         setStatus("disconnected");
       } finally {
         setIsActivating(false);
@@ -356,9 +367,17 @@ export function DoubtCameraMic({ grade, boardId, languageId, teachingStyle = "ta
    *  below the session-connect call is audio-INPUT wiring only; Gemini's
    *  spoken replies still work fine without it, since audio OUTPUT
    *  (outputAudioCtxRef, in handleMessage) is set up independently and
-   *  needs no input stream. */
+   *  needs no input stream.
+   *
+   *  KEY ROTATION: previously this opened the Live socket with a single
+   *  static key (studentKey.get(), captured once at render) and had no
+   *  fallback at all — a quota error on that one key was a dead end even
+   *  though the student had several other saved keys sitting unused.
+   *  This now walks every currently-usable saved key in rotation order
+   *  (connectLiveSession below) and only surfaces an error once ALL of
+   *  them have failed, and that error names which keys were tried and
+   *  why (describePoolStatus) instead of a bare "quota exceeded". */
   async function startAiSession(stream?: MediaStream) {
-    if (!apiKey) return;
     setStatus("connecting");
     userTranscriptRef.current = ""; aiTranscriptRef.current = "";
     setUserTranscription(""); setAiTranscription("");
@@ -366,7 +385,6 @@ export function DoubtCameraMic({ grade, boardId, languageId, teachingStyle = "ta
     const extracts = await fetchTextbookExtracts();
     setTextbookExtracts(extracts);
 
-    const ai = new GoogleGenAI({ apiKey });
     const systemInstruction = liveDoubtSystemPrompt({
       grade,
       boardName: boardName(boardId),
@@ -378,52 +396,118 @@ export function DoubtCameraMic({ grade, boardId, languageId, teachingStyle = "ta
       textbookTopic: textbookContext?.topic,
       textbookExtracts: extracts || undefined,
     });
+    const liveConfig = {
+      responseModalities: [Modality.AUDIO],
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+      speechConfig: { languageCode: getSpeechLang(languageId), voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+      systemInstruction,
+    };
 
-    const session = await ai.live.connect({
-      model: LIVE_MODEL,
-      config: {
-        responseModalities: [Modality.AUDIO],
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-        speechConfig: { languageCode: getSpeechLang(languageId), voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
-        systemInstruction,
-      },
-      callbacks: {
-        onopen: () => { setStatus("connected"); setIsThinking(false); },
-        onmessage: (msg: LiveServerMessage) => handleMessage(msg),
-        onerror: () => { setStatus("error"); setIsThinking(false); },
-        onclose: () => { setStatus("disconnected"); setIsThinking(false); },
-      },
-    });
-    sessionRef.current = session;
-
-    // ── Audio input: mic -> 16kHz PCM -> Gemini — set up once, for the
-    // session's lifetime, and only when a real mic stream exists. A
-    // text-only session (startTextOnlySession) never requests one, so
-    // there's nothing to wire here — sendTextMessage() below still works
-    // fine over the same connected session regardless. ──
-    if (stream) {
-      const audioCtx = new AudioContext({ sampleRate: INPUT_SAMPLE_RATE });
-      const source    = audioCtx.createMediaStreamSource(stream);
-      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-      const analyser  = audioCtx.createAnalyser();
-      source.connect(analyser);
-
-      processor.onaudioprocess = (e) => {
-        const input = e.inputBuffer.getChannelData(0);
-        const pcm = new Int16Array(input.length);
-        for (let i = 0; i < input.length; i++) pcm[i] = input[i] * 32767;
-        sessionRef.current?.sendRealtimeInput({
-          audio: { data: encodeBytes(new Uint8Array(pcm.buffer)), mimeType: "audio/pcm;rate=16000" },
-        });
-        const level = new Uint8Array(analyser.frequencyBinCount);
-        analyser.getByteFrequencyData(level);
-        setMicLevel(level.reduce((a, b) => a + b, 0) / level.length / 128);
-      };
-      source.connect(processor);
-      processor.connect(audioCtx.destination);
-      audioCtxRef.current = audioCtx;
+    const candidates = orderedUsableKeys();
+    if (!candidates.length) {
+      setStatus("error");
+      throw new Error(
+        studentKey.hasKey()
+          ? `All ${studentKey.getAll().length} saved Gemini key(s) are unusable right now (${describePoolStatus()}). Add another key in Settings, or try again later.`
+          : "Set up your free Gemini key in Settings first."
+      );
     }
+
+    let lastMessage = "Gemini live connection failed.";
+    for (const candidate of candidates) {
+      try {
+        const session = await connectLiveSession(candidate.key, liveConfig);
+        sessionRef.current = session;
+        markSuccess(candidate.key);
+        wireAudioInput(stream);
+        return;
+      } catch (e: any) {
+        lastMessage = e?.message || lastMessage;
+        const kind = classifyLiveFailure(lastMessage);
+        markFailure(candidate.key, kind === "other" ? "temporary" : kind, lastMessage);
+        // fall through to the next saved key
+      }
+    }
+
+    setStatus("error");
+    throw new Error(
+      `Tried all ${candidates.length} saved Gemini key(s) — every one failed (${describePoolStatus()}). Last error: "${lastMessage}". Add another key in Settings, or try again later.`
+    );
+  }
+
+  /** Opens one Live socket on ONE specific key and settles once we know
+   *  whether it actually came up. connect() resolving is not by itself
+   *  proof the key is good — Google can accept the socket and then close
+   *  it almost immediately with a quota/auth reason — so this also waits
+   *  through a short grace window after connect() resolves, and only
+   *  resolves the outer promise if no onerror/onclose lands in that
+   *  window. Any onerror/onclose AFTER that point (a real mid-session
+   *  drop) is reported to the UI as normal instead of triggering
+   *  rotation, since rotating mid-conversation would just start a new,
+   *  contextless session. */
+  function connectLiveSession(key: string, config: any): Promise<Session> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const ai = new GoogleGenAI({ apiKey: key });
+
+      ai.live.connect({
+        model: LIVE_MODEL,
+        config,
+        callbacks: {
+          onopen: () => { setStatus("connected"); setIsThinking(false); },
+          onmessage: (msg: LiveServerMessage) => handleMessage(msg),
+          onerror: (e: any) => {
+            setIsThinking(false);
+            const message = e?.message || "Gemini live connection error";
+            if (!settled) { settled = true; reject(new Error(message)); }
+            else { setStatus("error"); setError(`Doubt session error (key ${studentKey.masked(key)}): ${message}`); }
+          },
+          onclose: (e: any) => {
+            setIsThinking(false);
+            const reason = e?.reason || "";
+            if (!settled) { settled = true; reject(new Error(reason || "Gemini live connection closed before it opened.")); }
+            else { setStatus("disconnected"); }
+          },
+        },
+      }).then(session => {
+        // Give an onerror/onclose fired right after accept a brief
+        // window to arrive before treating this key as good.
+        window.setTimeout(() => {
+          if (!settled) { settled = true; resolve(session); }
+        }, 600);
+      }).catch(err => {
+        if (!settled) { settled = true; reject(err instanceof Error ? err : new Error(String(err?.message || err || "Gemini live connect() failed"))); }
+      });
+    });
+  }
+
+  // ── Audio input: mic -> 16kHz PCM -> Gemini — set up once a session is
+  // open, and only when a real mic stream exists. A text-only session
+  // (startTextOnlySession) never requests one, so there's nothing to
+  // wire here — sendTextMessage() below still works fine either way. ──
+  function wireAudioInput(stream?: MediaStream) {
+    if (!stream) return;
+    const audioCtx = new AudioContext({ sampleRate: INPUT_SAMPLE_RATE });
+    const source    = audioCtx.createMediaStreamSource(stream);
+    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    const analyser  = audioCtx.createAnalyser();
+    source.connect(analyser);
+
+    processor.onaudioprocess = (e) => {
+      const input = e.inputBuffer.getChannelData(0);
+      const pcm = new Int16Array(input.length);
+      for (let i = 0; i < input.length; i++) pcm[i] = input[i] * 32767;
+      sessionRef.current?.sendRealtimeInput({
+        audio: { data: encodeBytes(new Uint8Array(pcm.buffer)), mimeType: "audio/pcm;rate=16000" },
+      });
+      const level = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteFrequencyData(level);
+      setMicLevel(level.reduce((a, b) => a + b, 0) / level.length / 128);
+    };
+    source.connect(processor);
+    processor.connect(audioCtx.destination);
+    audioCtxRef.current = audioCtx;
   }
 
   /** Opens a live Gemini session with NO microphone or camera permission
@@ -439,8 +523,8 @@ export function DoubtCameraMic({ grade, boardId, languageId, teachingStyle = "ta
     setIsActivating(true); setError(null); setTextOnlyMode(true);
     try {
       await startAiSession();
-    } catch {
-      setError("Could not start the doubt session. Please try again.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not start the doubt session. Please try again.");
       setStatus("disconnected");
       setTextOnlyMode(false);
     } finally {

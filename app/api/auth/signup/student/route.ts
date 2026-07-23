@@ -53,7 +53,7 @@ export async function POST(req: Request) {
     const session = { userId: student.id, role: "student" as const, name: student.name, email: student.email };
     const res = NextResponse.json({ student: safe }, { status: 201 });
     res.cookies.set("gg_session", await signSession(session), {
-      httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30,
+      httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 180,
       secure: process.env.NODE_ENV === "production",
     });
     return res;
@@ -67,13 +67,12 @@ export async function POST(req: Request) {
     if (e.message?.includes("already exists")) {
       return NextResponse.json({ error: e.message }, { status: 409 });
     }
-    console.error("[/api/auth/signup/student]", e.message);
+    console.error("[/api/auth/signup/student] ERROR:", e);
     return NextResponse.json(
       {
         error: "The server hit a configuration problem — this isn't something you did wrong. " +
-          "(Admin: check Netlify's function logs for this request for the exact cause — common ones are " +
-          "GOOGLE_CLOUD_KEY_JSON being malformed/truncated, Firestore's database not created yet, or a wrong " +
-          "GOOGLE_CLOUD_PROJECT_ID. See .env.example.)",
+          "(Admin: check your deployment platform's logs for this request for the exact cause — common ones are " +
+          "missing database environment variables (e.g. UPSTASH_REDIS_REST_URL/TOKEN). See .env.example.)",
       },
       { status: 500 },
     );

@@ -155,8 +155,8 @@ Answer warmly in 2 to 4 short sentences, like a patient teacher standing at the 
 
 export const MODEL = "gemini-3.1-flash-lite";
 
-function apiKey() {
-  const key = process.env.GEMINI_API_KEY;
+function getApiKey(override?: string) {
+  const key = override || process.env.GEMINI_API_KEY;
   if (!key) {
     throw new Error(
       "GEMINI_API_KEY is not set. Get a free key at https://aistudio.google.com/app/apikey " +
@@ -166,8 +166,8 @@ function apiKey() {
   return key;
 }
 
-function endpoint() {
-  return `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${apiKey()}`;
+function endpoint(apiKeyOverride?: string) {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${getApiKey(apiKeyOverride)}`;
 }
 
 function extractText(data: any): string {
@@ -182,8 +182,8 @@ function extractText(data: any): string {
 // parse, and the caller silently served its plain-text fallback. That
 // was the root cause of "RAG classroom shows only plain text".
 export interface GeminiCallOptions { maxOutputTokens?: number; json?: boolean }
-export async function callGemini(system: string, userContent: string, options: GeminiCallOptions = {}) {
-  const res = await fetch(endpoint(), {
+export async function callGemini(system: string, userContent: string, options: GeminiCallOptions = {}, apiKeyOverride?: string) {
+  const res = await fetch(endpoint(apiKeyOverride), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -209,8 +209,9 @@ export async function callGeminiWithImage(
   textPrompt: string,
   imageBase64: string,
   mimeType: "image/jpeg" | "image/png" | "image/webp" | "application/pdf",
+  apiKeyOverride?: string
 ) {
-  const res = await fetch(endpoint(), {
+  const res = await fetch(endpoint(apiKeyOverride), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

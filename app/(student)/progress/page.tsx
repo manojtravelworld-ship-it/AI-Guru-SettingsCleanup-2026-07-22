@@ -17,6 +17,7 @@ import {
   Card, PageHeader, StatCard, EmptyState,
 } from "@/components/ui";
 import { studentSession, type LessonRecord } from "@/lib/student-session";
+import { restoreStudentSession } from "@/lib/client/restore-student-session";
 import {
   BookOpen, CheckCircle2, XCircle, Flame, Loader2, TrendingUp,
 } from "lucide-react";
@@ -56,19 +57,20 @@ export default function ProgressPage() {
   const [ready,   setReady]   = useState(false);
 
   useEffect(() => {
-    if (!studentSession.isLoggedIn()) { router.push("/login"); return; }
-    const profile = studentSession.get();
-    setHistory(studentSession.getHistory());
-    setReady(true);
+    let cancelled = false;
+    (async () => {
+      const profile = await restoreStudentSession();
+      if (cancelled) return;
+      if (!profile) { router.push("/login"); return; }
+      setHistory(studentSession.getHistory());
+      setReady(true);
 
-    if (profile) {
       fetch(`/api/student/progress-summary?studentId=${encodeURIComponent(profile.email)}`)
         .then(r => r.json())
         .then(d => { if (!d.error) setSummary(d); })
         .finally(() => setLoadingSummary(false));
-    } else {
-      setLoadingSummary(false);
-    }
+    })();
+    return () => { cancelled = true; };
   }, [router]);
 
   if (!ready) return null;

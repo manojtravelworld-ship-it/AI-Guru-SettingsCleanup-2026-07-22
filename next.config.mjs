@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  output: 'standalone',
   typescript: { ignoreBuildErrors: true }, // tsc --noEmit already verified clean separately; in-build type-check too slow under this sandbox's single-core limit
   eslint: { ignoreDuringBuilds: true },
   experimental: { workerThreads: false, cpus: 1 },

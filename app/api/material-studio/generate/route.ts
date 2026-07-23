@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Please log in to use this feature." }, { status: 401 });
   }
 
-  const { materialType, topic, documentId, grade="8", languageId="english", learnerProfile="" } = await req.json();
+  const { materialType, topic, documentId, grade="8", languageId="english", learnerProfile="", apiKey } = await req.json();
   if (!specs[materialType] || !topic) return NextResponse.json({error:"Valid material type and topic are required"},{status:400});
   const hits = await search(topic, 10, documentId);
   if (!hits.length) return NextResponse.json({error:"No relevant textbook material found. Index a textbook first."},{status:404});
@@ -47,7 +47,7 @@ export async function POST(req: Request) {
   const fallback={...fallbackBase,sections:(fallbackBase.sections||[]).map((section:any)=>({...section,whiteboardCommands:normalizeWhiteboardPlan(section.whiteboardCommands,[section.heading,section.content].filter(Boolean))}))};
   try {
     const prompt = `Create a ${specs[materialType]} for a Class ${grade} learner. Use ONLY the textbook extracts. ${languageInstruction(languageId)} Learner profile: ${learnerProfile||"not supplied"}. Return raw JSON with this stable shape: {"title":"...","engine":"OpenMAIC|DeepTutor","overview":"...","sections":[{"heading":"...","content":"...","activity":"...","answer":"...","sourceIds":["S1"],"visual":{...validated Visual object...},"whiteboardCommands":{"version":1,"autoplay":true,"commands":[{"id":"l1","action":"write","text":"first key line","durationMs":1500},{"id":"l2","action":"write","text":"next point","durationMs":1500},{"id":"m1","action":"underline","target":"l2","durationMs":700}]}}],"sources":[{"id":"S1","page":1,"document":"...","text":"..."}]}. Adapt section content to the requested material type. ${VISUAL_JSON_INSTRUCTION} ${WHITEBOARD_COMMAND_JSON_INSTRUCTION} Include 6-12 useful sections/items and cite source IDs.`;
-    const raw = await callGemini(prompt, `TOPIC: ${topic}\nMATERIAL TYPE: ${materialType}\n\nTEXTBOOK EXTRACTS:\n${context}`, { maxOutputTokens: 16384, json: true });
+    const raw = await callGemini(prompt, `TOPIC: ${topic}\nMATERIAL TYPE: ${materialType}\n\nTEXTBOOK EXTRACTS:\n${context}`, { maxOutputTokens: 16384, json: true }, apiKey);
     const base=normalizeMaterialVisuals(parseAiJson(raw)); const material={...base,sections:(base.sections||[]).map((section:any)=>({...section,whiteboardCommands:normalizeWhiteboardPlan(section.whiteboardCommands,[section.heading,section.content].filter(Boolean))}))}; return NextResponse.json({material});
   } catch {
     return NextResponse.json({material:fallback, warning:"AI provider unavailable; generated an extractive fallback."});

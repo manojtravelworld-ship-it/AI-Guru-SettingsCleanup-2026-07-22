@@ -13,5 +13,9 @@ export async function POST(req:Request){
     if(system.length>16000||prompt.length>70000) return NextResponse.json({error:"Agent prompt is too large"},{status:413});
     const text=await callGemini(system,prompt);
     return NextResponse.json({text,role});
-  }catch(e:any){return NextResponse.json({error:e?.message||"Agent execution failed"},{status:e?.message?.includes("Unauthorized")?401:500});}
+  }catch(e:any){
+    const message = typeof e?.message === 'string' ? e.message : 'Agent execution failed';
+    const isUnauthorized = message.includes("Unauthorized");
+    return NextResponse.json({error:message},{status:isUnauthorized?401:500});
+  }
 }

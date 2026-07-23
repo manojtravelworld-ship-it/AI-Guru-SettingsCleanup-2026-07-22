@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/ui";
 import { studentSession } from "@/lib/student-session";
+import { restoreStudentSession } from "@/lib/client/restore-student-session";
 import { studentKey, callGeminiClient, callGeminiClientStream } from "@/lib/student-key";
 import { getSpeechLang } from "@/lib/web-speech";
 import { SUPPORTED_LANGUAGES, isRtlLanguage } from "@/lib/languages";
@@ -55,7 +56,7 @@ function translatePrompt(targetLanguageLabel: string) {
 
 export default function HomeworkPage() {
   const router = useRouter();
-  const profile = studentSession.get();
+  const [profile, setProfile] = useState(() => studentSession.get());
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -72,7 +73,19 @@ export default function HomeworkPage() {
   const scrollRef     = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!profile) router.push("/login");
+    // Fast path already covered by the useState initializer above — this
+    // only runs the (async) server fallback when localStorage came up
+    // empty, so a lost-but-recoverable profile self-heals instead of
+    // bouncing straight to /login.
+    if (profile) return;
+    let cancelled = false;
+    (async () => {
+      const restored = await restoreStudentSession();
+      if (cancelled) return;
+      if (restored) setProfile(restored);
+      else router.push("/login");
+    })();
+    return () => { cancelled = true; };
   }, [profile, router]);
 
   useEffect(() => {

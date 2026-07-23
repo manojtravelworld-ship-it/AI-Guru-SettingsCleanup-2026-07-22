@@ -17,6 +17,7 @@
  */
 import { ReactNode, useEffect, useState } from "react";
 import Link from "next/link";
+import { safeStringify } from "@/lib/safe-storage";
 import { Lock, MessageCircle, Sparkles } from "lucide-react";
 import { studentSession } from "@/lib/student-session";
 
@@ -55,7 +56,7 @@ export function useSubscriptionAccess(): { access: Access | null; loading: boole
       .then(data => {
         setAccess(data);
         try {
-          sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), data }));
+          sessionStorage.setItem(CACHE_KEY, safeStringify({ at: Date.now(), data }));
         } catch (e) {
           console.error("SubscriptionGate JSON.stringify failed, data:", data, "error:", e);
         }

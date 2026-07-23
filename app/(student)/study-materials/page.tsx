@@ -16,6 +16,7 @@ import { Card, PageHeader, Button } from "@/components/ui";
 import { PDFPagePicker } from "@/components/PDFPagePicker";
 import { TextbookShelf } from "@/components/TextbookShelf";
 import { studentSession } from "@/lib/student-session";
+import { restoreStudentSession } from "@/lib/client/restore-student-session";
 import { STUDY_SUBJECTS, type StudyMaterial, type ExtraMaterialKind } from "@/lib/study-material-schema";
 import { SUPPORTED_LANGUAGES } from "@/lib/languages";
 import { MathText } from "@/components/MathText";
@@ -29,7 +30,7 @@ const CLASSES = ["V","VI","VII","VIII","IX","X","XI","XII"];
 
 function StudyMaterialsPage() {
   const router = useRouter();
-  const profile = studentSession.get();
+  const [profile, setProfile] = useState(() => studentSession.get());
 
   const [className,       setClassName]       = useState(profile?.className || "IX");
   const [syllabus,        setSyllabus]        = useState(profile?.syllabus || "cbse");
@@ -63,18 +64,35 @@ function StudyMaterialsPage() {
   const [generatingKey, setGeneratingKey] = useState<string | null>(null); // `${materialId}:${kind}`
 
   useEffect(() => {
-    if (!profile) { router.push("/login"); return; }
-    fetch(`/api/student/study-materials?studentId=${encodeURIComponent(profile.email)}`)
-      .then(r => r.json())
-      .then(d => setMaterials(d.materials || []))
-      .finally(() => setLoadingList(false));
+    let cancelled = false;
+    (async () => {
+      const p = profile || await restoreStudentSession();
+      if (cancelled) return;
+      if (!p) { router.push("/login"); return; }
+      if (!profile) {
+        // Only reached when nothing was in localStorage at mount, so the
+        // class/board/language selects above are still at their
+        // hardcoded fallback defaults — safe to sync them to the
+        // restored profile now.
+        setProfile(p);
+        setClassName(p.className || "IX");
+        setSyllabus(p.syllabus || "cbse");
+        setTargetLanguage(p.languageId || "english");
+      }
 
-    const params = new URLSearchParams({ board: profile.syllabus, grade: profile.grade });
-    if (profile.languageId) params.set("language", profile.languageId);
-    fetch(`/api/student/materials?${params.toString()}`)
-      .then(r => r.json())
-      .then(d => setAvailable(d.materials || []))
-      .finally(() => setLoadingAvailable(false));
+      fetch(`/api/student/study-materials?studentId=${encodeURIComponent(p.email)}`)
+        .then(r => r.json())
+        .then(d => setMaterials(d.materials || []))
+        .finally(() => setLoadingList(false));
+
+      const params = new URLSearchParams({ board: p.syllabus, grade: p.grade });
+      if (p.languageId) params.set("language", p.languageId);
+      fetch(`/api/student/materials?${params.toString()}`)
+        .then(r => r.json())
+        .then(d => setAvailable(d.materials || []))
+        .finally(() => setLoadingAvailable(false));
+    })();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

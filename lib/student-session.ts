@@ -68,6 +68,8 @@ export interface LessonRecord {
 const SESSION_KEY = "gg_student_profile";
 const HISTORY_KEY = "gg_lesson_history";
 
+import { safeStorage } from "./safe-storage";
+
 // Roman numeral class → numeric grade string
 const CLASS_TO_GRADE: Record<string, string> = {
   V:"5", VI:"6", VII:"7", VIII:"8", IX:"9", X:"10", XI:"11", XII:"12",
@@ -89,16 +91,12 @@ export const studentSession = {
       materialLanguage: profile.materialLanguage || "english",
       teachingStyle: profile.teachingStyle || "target_with_english_terms",
     };
-    localStorage.setItem(SESSION_KEY, JSON.stringify(full));
+    safeStorage.set(SESSION_KEY, full);
     window.dispatchEvent(new CustomEvent("student-session-changed", { detail: full }));
   },
 
   get(): StudentProfile | null {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = localStorage.getItem(SESSION_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch { return null; }
+    return safeStorage.get(SESSION_KEY);
   },
 
   update(patch: Partial<StudentProfile>) {
@@ -106,14 +104,14 @@ export const studentSession = {
     if (!current) return;
     const updated = { ...current, ...patch };
     if (patch.className && !patch.grade) updated.grade = gradeFromClass(patch.className);
-    localStorage.setItem(SESSION_KEY, JSON.stringify(updated));
+    safeStorage.set(SESSION_KEY, updated);
     window.dispatchEvent(new CustomEvent("student-session-changed", { detail: updated }));
   },
 
   clear() {
     if (typeof window === "undefined") return;
-    localStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem(HISTORY_KEY);
+    safeStorage.del(SESSION_KEY);
+    safeStorage.del(HISTORY_KEY);
   },
 
   isLoggedIn(): boolean {
@@ -159,16 +157,12 @@ export const studentSession = {
     };
     // Keep the 50 most recent lessons, newest first
     const updated = [record, ...history].slice(0, 50);
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
+    safeStorage.set(HISTORY_KEY, updated);
     return record;
   },
 
   getHistory(): LessonRecord[] {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = localStorage.getItem(HISTORY_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch { return []; }
+    return safeStorage.get(HISTORY_KEY) || [];
   },
 
   streakDays(): number {

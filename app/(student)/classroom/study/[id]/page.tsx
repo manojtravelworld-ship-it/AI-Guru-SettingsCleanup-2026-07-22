@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/ui";
 import { studentSession } from "@/lib/student-session";
+import { restoreStudentSession } from "@/lib/client/restore-student-session";
 import type { StudyMaterial, StudySegment } from "@/lib/study-material-schema";
 import { LiveVisualizationPlayer } from "@/components/visuals/LiveVisualizationPlayer";
 import { Typewriter } from "@/components/Typewriter";
@@ -71,9 +72,11 @@ export default function StudyMaterialPlayerPage() {
   const [advancing, setAdvancing]   = useState(false);
 
   useEffect(() => {
-    if (!studentSession.get()) { router.push("/login"); return; }
-    setGatingEnabled(studentSession.isQuizGatingEnabled());
-    load();
+    (async () => {
+      if (!(await restoreStudentSession())) { router.push("/login"); return; }
+      setGatingEnabled(studentSession.isQuizGatingEnabled());
+      load();
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 

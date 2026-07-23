@@ -43,9 +43,8 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         error: "The server hit a configuration problem — this isn't something you did wrong. " +
-          "(Admin: check Netlify's function logs for this request for the exact cause — common ones are " +
-          "GOOGLE_CLOUD_KEY_JSON being malformed/truncated, Firestore's database not created yet, or a wrong " +
-          "GOOGLE_CLOUD_PROJECT_ID. See .env.example.)",
+          "(Admin: check your deployment platform's logs for this request for the exact cause — common ones are " +
+          "missing database environment variables (e.g. UPSTASH_REDIS_REST_URL/TOKEN). See .env.example.)",
       },
       { status: 500 },
     );
